@@ -1,0 +1,23 @@
+name: Build Cofoty5-Renamer exe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - cofoty5_renamer.py
+      - .github/workflows/build-exe.yml
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyinstaller
+      - run: pyinstaller --onefile --windowed --name Cofoty5-Renamer cofoty5_renamer.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cofoty5-Renamer
+          path: dist/Cofoty5-Renamer.exe
