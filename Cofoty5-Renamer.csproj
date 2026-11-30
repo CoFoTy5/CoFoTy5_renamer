@@ -8,6 +8,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <Optimize>true</Optimize>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
     <DebugType>none</DebugType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Product>Cofoty5 Renamer</Product>

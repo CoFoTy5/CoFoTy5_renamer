@@ -345,8 +345,21 @@ namespace Cofoty5
             using (var f = new Prompt(t, title, labels, defaults, options))
             {
                 if (f.ShowDialog(owner) != DialogResult.OK) return null;
-                return f.inputs.Select(c => c is ComboBox ? ((ComboBox)c).Text : c.Text).ToArray();
+                return f.inputs.Select(c => GetVal(c)).ToArray();
             }
+        }
+
+        static string GetVal(Control c)
+        {
+            var nud = c as NumericUpDown;
+            if (nud != null)
+            {
+                decimal v;
+                if (!decimal.TryParse(nud.Text, out v)) v = nud.Value;
+                v = Math.Max(nud.Minimum, Math.Min(nud.Maximum, v));
+                return ((int)v).ToString();
+            }
+            return c is ComboBox ? ((ComboBox)c).Text : c.Text;
         }
 
         Prompt(Theme t, string title, string[] labels, string[] defaults, string[][] options)
@@ -371,7 +384,21 @@ namespace Cofoty5
                 lb.SetBounds(8, y, 92, 22);
                 Controls.Add(lb);
                 Control inp;
-                if (options != null && options[i] != null)
+                if (options != null && options[i] != null && options[i].Length == 1 && options[i][0].StartsWith("#"))
+                {
+                    var mm = options[i][0].Substring(1).Split(',');
+                    var nud = new NumericUpDown();
+                    nud.Minimum = int.Parse(mm[0]);
+                    nud.Maximum = int.Parse(mm[1]);
+                    int dv;
+                    if (!int.TryParse(defaults[i], out dv)) dv = (int)nud.Minimum;
+                    nud.Value = Math.Max(nud.Minimum, Math.Min(nud.Maximum, dv));
+                    nud.BackColor = t.Panel;
+                    nud.ForeColor = t.Text;
+                    nud.TextAlign = HorizontalAlignment.Center;
+                    inp = nud;
+                }
+                else if (options != null && options[i] != null)
                 {
                     var cb = new ComboBox();
                     cb.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -389,7 +416,7 @@ namespace Cofoty5
                     tb.BorderStyle = BorderStyle.FixedSingle;
                     inp = tb;
                 }
-                inp.SetBounds(106, y, 150, 22);
+                inp.SetBounds(106, y, inp is NumericUpDown ? 64 : 150, 22);
                 Controls.Add(inp);
                 inputs.Add(inp);
                 y += 28;
@@ -473,6 +500,7 @@ namespace Cofoty5
         public MainForm()
         {
             AutoScaleMode = AutoScaleMode.None;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             Text = "Cofoty5 Renamer";
             Font = UiFont;
             KeyPreview = true;
@@ -588,7 +616,7 @@ namespace Cofoty5
             // 목록 영역 (먼저 추가 = Fill이 마지막에 배치됨)
             listHost = new Panel();
             listHost.Dock = DockStyle.Fill;
-            listHost.Padding = new Padding(2, 5, 5, 5);
+            listHost.Padding = new Padding(2, 5, 5, 3);
             Controls.Add(listHost);
 
             lv = new DbListView();
@@ -632,7 +660,7 @@ namespace Cofoty5
 
             statusBar = new Panel();
             statusBar.Dock = DockStyle.Bottom;
-            statusBar.Height = 20;
+            statusBar.Height = 24;
             Controls.Add(statusBar);
 
             status = new Label();
@@ -652,13 +680,19 @@ namespace Cofoty5
             gear.Click += delegate { ShowAbout(); };
             statusBar.Controls.Add(gear);
 
+            var ssep = new Panel();
+            ssep.Height = 1;
+            ssep.Dock = DockStyle.Top;
+            seps.Add(ssep);
+            statusBar.Controls.Add(ssep);
+
             // 하단 고정 영역
             bot = new Panel();
             bot.Dock = DockStyle.Bottom;
             side.Controls.Add(bot);
 
             // ----- 상단 버튼들 -----
-            Pair("파일 추가", AddFiles, "폴더 추가", AddFolder, BtnH, "sec");
+            Pair("파일 +", AddFiles, "폴더 +", AddFolder, BtnH, "sec");
             Sep(3);
             One("모두 되돌리기", RevertAll, "warn", 31, null, false);
             Pair("취소", Undo, "재실행", Redo, BtnH, "sec");
@@ -697,7 +731,7 @@ namespace Cofoty5
             AddBot(MkBtn("목록비우기", ClearList, "sec"), BtnH, 0, 1);
             AddBot(Split(MkBtn("☀", delegate { ApplyTheme(Theme.Light); }, "sec"),
                          MkBtn("◐", delegate { ApplyTheme(Theme.Mid); }, "sec"),
-                         MkBtn("☾", delegate { ApplyTheme(Theme.Dark); }, "sec")), BtnH, 3, 0);
+                         MkBtn("☾", delegate { ApplyTheme(Theme.Dark); }, "sec")), BtnH, 3, 3);
             int bh = 0;
             foreach (var r in botRows) bh += r.Before + r.H + r.After;
             bot.Height = bh;
@@ -1038,7 +1072,7 @@ namespace Cofoty5
 
         int AskCount(string title)
         {
-            var r = Ask(title, new[] { "지울 글자 수" }, new[] { lastCount.ToString() }, null);
+            var r = Ask(title, new[] { "지울 글자 수" }, new[] { lastCount.ToString() }, new[] { new[] { "#1,999" } });
             if (r == null) return 0;
             int n;
             if (!int.TryParse(r[0].Trim(), out n) || n <= 0) { Status("1 이상의 숫자를 입력하세요."); return 0; }
@@ -1078,7 +1112,7 @@ namespace Cofoty5
 
         void FPad()
         {
-            var r = Ask("자리수 맞추기", new[] { "자리수" }, new[] { "3" }, null);
+            var r = Ask("자리수 맞추기", new[] { "자리수" }, new[] { "3" }, new[] { new[] { "#1,20" } });
             int w;
             if (r != null && int.TryParse(r[0].Trim(), out w) && w > 0)
                 RunOp((n, k) => Ops.PadDigits(n, w), "자리수 맞추기");
@@ -1087,7 +1121,7 @@ namespace Cofoty5
         void FNumber()
         {
             var r = Ask("번호 붙이기", new[] { "시작 번호", "자리수", "위치" }, new[] { "1", "3", "앞" },
-                new[] { null, null, new[] { "앞", "뒤" } });
+                new[] { new[] { "#0,999999" }, new[] { "#1,20" }, new[] { "앞", "뒤" } });
             if (r == null) return;
             int start, width;
             if (!int.TryParse(r[0].Trim(), out start)) start = 1;
