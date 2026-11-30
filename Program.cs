@@ -271,6 +271,7 @@ namespace Cofoty5
     {
         public string Role = "sec";
         public bool On;
+        public int Glyph;
 
         public Btn(string text, string role)
         {
@@ -285,6 +286,18 @@ namespace Cofoty5
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
             FlatAppearance.BorderSize = 1;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (Glyph == 0) return;
+            int cx = Width / 2, cy = Height / 2;
+            using (var p = new Pen(ForeColor, 2f))
+            {
+                e.Graphics.DrawLine(p, cx - 3, cy, cx + 3, cy);
+                if (Glyph == 2) e.Graphics.DrawLine(p, cx, cy - 3, cx, cy + 3);
+            }
         }
 
         public void Restyle(Theme t)
@@ -420,7 +433,7 @@ namespace Cofoty5
     class Grp
     {
         public int Index;
-        public bool Manual, Auto;
+        public bool Manual, Auto, Foldable;
         public Btn Fold;
         public bool Collapsed { get { return Manual || Auto; } }
     }
@@ -430,7 +443,8 @@ namespace Cofoty5
         public static readonly Font UiFont = new Font("Malgun Gothic", 8f);
         public static readonly Font UiBold = new Font("Malgun Gothic", 8f, FontStyle.Bold);
 
-        const int SideW = 104, BtnH = 21;
+        const int SideW = 118, BtnH = 21;
+        const string Version = "1.0.0";
         const string LinkUrl = "https://cft5.pages.dev/";
 
         Theme T = Theme.Light;
@@ -440,7 +454,8 @@ namespace Cofoty5
 
         Panel side, bot, listHost;
         DbListView lv;
-        Label status, lblEmpty, link;
+        Panel statusBar;
+        Label status, lblEmpty, gear;
         NoFocusCheck chkAuto;
         Btn selAll, reorderBtn;
         readonly List<Btn> btns = new List<Btn>();
@@ -466,12 +481,12 @@ namespace Cofoty5
             ApplyTheme(Theme.Light);
 
             int topAll = TopHeight(new bool[groups.Count]);
-            ClientSize = new Size(360, topAll + bot.Height + status.Height);
+            ClientSize = new Size(360, topAll + bot.Height + statusBar.Height);
             Load += delegate
             {
                 var all = new bool[groups.Count];
-                for (int i = 0; i < all.Length; i++) all[i] = true;
-                int minClient = TopHeight(all) + bot.Height + status.Height;
+                for (int i = 0; i < all.Length; i++) all[i] = groups[i].Foldable;
+                int minClient = TopHeight(all) + bot.Height + statusBar.Height;
                 MinimumSize = new Size(300, minClient + (Height - ClientSize.Height));
                 Relayout();
             };
@@ -539,23 +554,30 @@ namespace Cofoty5
             AddTop(Split(MkBtn(t1, a1, role), MkBtn(t2, a2, role)), h, 0, 1, null, false);
         }
 
-        void BuildGroup(string headText, Action headAct, string[] texts, Action[] acts)
+        void BuildGroup(string headText, Action headAct, string[] texts, Action[] acts, bool foldable)
         {
-            var g = new Grp { Index = groups.Count };
+            var g = new Grp { Index = groups.Count, Foldable = foldable };
             groups.Add(g);
             var head = MkBtn(headText, headAct, "sec");
-            var fold = MkBtn("-", null, "sec");
-            fold.Font = UiBold;
-            fold.Click += delegate { ToggleGroup(g); };
-            g.Fold = fold;
+            Btn fold = null;
             var hp = MkPanel();
-            hp.Controls.Add(fold);
+            if (foldable)
+            {
+                fold = MkBtn("", null, "sec");
+                fold.Glyph = 1;
+                fold.Click += delegate { ToggleGroup(g); };
+                g.Fold = fold;
+                hp.Controls.Add(fold);
+            }
             hp.Controls.Add(head);
             hp.Resize += delegate
             {
                 head.SetBounds(0, 0, hp.ClientSize.Width, hp.ClientSize.Height);
-                fold.SetBounds(2, 1, 11, hp.ClientSize.Height - 2);
-                fold.BringToFront();
+                if (fold != null)
+                {
+                    fold.SetBounds(2, 1, 13, hp.ClientSize.Height - 2);
+                    fold.BringToFront();
+                }
             };
             AddTop(hp, BtnH, 0, 1, null, false);
             for (int i = 0; i < texts.Length; i++) One(texts[i], acts[i], "sec", BtnH, g, true);
@@ -608,13 +630,27 @@ namespace Cofoty5
             side.Width = SideW;
             Controls.Add(side);
 
+            statusBar = new Panel();
+            statusBar.Dock = DockStyle.Bottom;
+            statusBar.Height = 20;
+            Controls.Add(statusBar);
+
             status = new Label();
-            status.Dock = DockStyle.Bottom;
-            status.Height = 18;
+            status.Dock = DockStyle.Fill;
             status.TextAlign = ContentAlignment.MiddleLeft;
             status.Padding = new Padding(6, 0, 0, 0);
             status.Text = "파일을 끌어다 놓으세요.";
-            Controls.Add(status);
+            statusBar.Controls.Add(status);
+
+            gear = new Label();
+            gear.Dock = DockStyle.Right;
+            gear.Width = 24;
+            gear.Text = "\u2699";
+            gear.Font = new Font("Segoe UI Symbol", 10f);
+            gear.TextAlign = ContentAlignment.MiddleCenter;
+            gear.Cursor = Cursors.Hand;
+            gear.Click += delegate { ShowAbout(); };
+            statusBar.Controls.Add(gear);
 
             // 하단 고정 영역
             bot = new Panel();
@@ -622,16 +658,16 @@ namespace Cofoty5
             side.Controls.Add(bot);
 
             // ----- 상단 버튼들 -----
-            Pair("파일" + Environment.NewLine + "추가", AddFiles, "폴더" + Environment.NewLine + "추가", AddFolder, 34, "sec");
+            Pair("파일 추가", AddFiles, "폴더 추가", AddFolder, BtnH, "sec");
             Sep(3);
             One("모두 되돌리기", RevertAll, "warn", 31, null, false);
-            Pair("↺ 취소", Undo, "↻ 재실행", Redo, BtnH, "sec");
+            Pair("취소", Undo, "재실행", Redo, BtnH, "sec");
             Sep(10);
 
             BuildGroup("문자열 바꾸기", FReplace,
-                new[] { "앞부터 지우기", "뒤부터 지우기" }, new Action[] { FStripFront, FStripBack });
+                new[] { "앞부터 지우기", "뒤부터 지우기" }, new Action[] { FStripFront, FStripBack }, false);
             Sep(3);
-            BuildGroup("앞이름 붙이기", FPrefix, new[] { "뒷이름 붙이기" }, new Action[] { FSuffix });
+            BuildGroup("앞이름 붙이기", FPrefix, new[] { "뒷이름 붙이기" }, new Action[] { FSuffix }, false);
             Sep(3);
             BuildGroup("이름 지우기", delegate { RunOp((n, k) => Ops.ClearName(n), "이름 지우기"); },
                 new[] { "숫자만 남기기", "자리수 맞추기", "번호 붙이기" },
@@ -639,11 +675,11 @@ namespace Cofoty5
                 {
                     delegate { RunOp((n, k) => Ops.DigitsOnly(n), "숫자만 남기기"); },
                     FPad, FNumber
-                });
+                }, false);
             Sep(3);
             BuildGroup("확장자 변경", FChangeExt,
                 new[] { "확장자 삭제", "확장자 추가" },
-                new Action[] { delegate { RunOp((n, k) => Ops.DeleteExt(n), "확장자 삭제"); }, FAddExt });
+                new Action[] { delegate { RunOp((n, k) => Ops.DeleteExt(n), "확장자 삭제"); }, FAddExt }, true);
             Sep(3);
             selAll = One("모두 선택", SelectAllToggle, "sec", 40, null, false);
             reorderBtn = One("직접순서변경", ToggleReorder, "acc", BtnH, null, false);
@@ -662,24 +698,13 @@ namespace Cofoty5
             AddBot(Split(MkBtn("☀", delegate { ApplyTheme(Theme.Light); }, "sec"),
                          MkBtn("◐", delegate { ApplyTheme(Theme.Mid); }, "sec"),
                          MkBtn("☾", delegate { ApplyTheme(Theme.Dark); }, "sec")), BtnH, 3, 0);
-            link = new Label();
-            link.Text = "완성형5번유형 ↗";
-            link.Font = new Font("Malgun Gothic", 7f, FontStyle.Underline);
-            link.Cursor = Cursors.Hand;
-            link.AutoSize = false;
-            link.Click += delegate
-            {
-                try { Process.Start(LinkUrl); } catch { }
-            };
-            AddBot(link, 16, 3, 0);
-
             int bh = 0;
             foreach (var r in botRows) bh += r.Before + r.H + r.After;
             bot.Height = bh;
             side.Resize += delegate { LayoutBot(); LayoutSide(); };
 
             // 드래그 앤 드롭 (파일/폴더)
-            foreach (Control c in new Control[] { this, side, bot, listHost, lv, lblEmpty, status })
+            foreach (Control c in new Control[] { this, side, bot, listHost, lv, lblEmpty, statusBar, status })
                 HookDrop(c);
         }
 
@@ -738,7 +763,7 @@ namespace Cofoty5
         {
             if (groups.Count == 0 || bot == null) return;
             LayoutBot();
-            int avail = ClientSize.Height - status.Height;
+            int avail = ClientSize.Height - statusBar.Height;
             foreach (var g in groups) g.Auto = false;
             var flags = new bool[groups.Count];
             while (true)
@@ -746,11 +771,11 @@ namespace Cofoty5
                 for (int i = 0; i < flags.Length; i++) flags[i] = groups[i].Manual || groups[i].Auto;
                 if (TopHeight(flags) + bot.Height <= avail) break;
                 int idx = -1;
-                for (int i = groups.Count - 1; i >= 0; i--) if (!flags[i]) { idx = i; break; }
+                for (int i = groups.Count - 1; i >= 0; i--) if (!flags[i] && groups[i].Foldable) { idx = i; break; }
                 if (idx < 0) break;
                 groups[idx].Auto = true;
             }
-            foreach (var g in groups) g.Fold.Text = g.Collapsed ? "+" : "-";
+            foreach (var g in groups) if (g.Fold != null) { g.Fold.Glyph = g.Collapsed ? 2 : 1; g.Fold.Invalidate(); }
             LayoutSide();
         }
 
@@ -777,8 +802,9 @@ namespace Cofoty5
             foreach (var s in seps) s.BackColor = t.Line;
             status.BackColor = t.Bg;
             status.ForeColor = t.Muted;
-            link.BackColor = t.Bg;
-            link.ForeColor = t.Muted;
+            statusBar.BackColor = t.Bg;
+            gear.BackColor = t.Bg;
+            gear.ForeColor = t.Muted;
             chkAuto.BackColor = t.Bg;
             chkAuto.ForeColor = t.Text;
             lv.BackColor = t.ListBg;
@@ -834,6 +860,55 @@ namespace Cofoty5
             lblEmpty.Visible = items.Count == 0;
             lblEmpty.Location = new Point(Math.Max(0, (lv.ClientSize.Width - lblEmpty.Width) / 2),
                                           Math.Max(0, (lv.ClientSize.Height - lblEmpty.Height) / 2));
+        }
+
+        void ShowAbout()
+        {
+            using (var f = new Form())
+            {
+                f.Text = "정보";
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.StartPosition = FormStartPosition.CenterParent;
+                f.MaximizeBox = false;
+                f.MinimizeBox = false;
+                f.ShowInTaskbar = false;
+                f.BackColor = T.Bg;
+                f.Font = UiFont;
+                f.ClientSize = new Size(280, 176);
+
+                var title = new Label();
+                title.Text = "Cofoty5 Renamer";
+                title.Font = new Font("Malgun Gothic", 11f, FontStyle.Bold);
+                title.ForeColor = T.Text;
+                title.SetBounds(14, 12, 252, 24);
+                var ver = new Label();
+                ver.Text = "버전 " + Version;
+                ver.ForeColor = T.Muted;
+                ver.SetBounds(14, 38, 252, 16);
+                var desc = new Label();
+                desc.Text = "파일 이름을 한꺼번에 바꾸는 작은 도구입니다." + Environment.NewLine
+                          + "파일이나 폴더를 끌어다 놓고, 버튼으로 새 이름을 만든 뒤 '실제 파일 변경'을 누르세요.";
+                desc.ForeColor = T.Text;
+                desc.SetBounds(14, 62, 252, 52);
+                var lnk = new Label();
+                lnk.Text = "완성형5번유형 ↗";
+                lnk.Font = new Font("Malgun Gothic", 8f, FontStyle.Underline);
+                lnk.ForeColor = T.Accent;
+                lnk.Cursor = Cursors.Hand;
+                lnk.SetBounds(14, 126, 150, 16);
+                lnk.Click += delegate
+                {
+                    try { Process.Start(LinkUrl); } catch { }
+                };
+                var ok = new Btn("확인", "pri");
+                ok.SetBounds(200, 142, 66, 24);
+                ok.DialogResult = DialogResult.OK;
+                ok.Restyle(T);
+                f.Controls.AddRange(new Control[] { title, ver, desc, lnk, ok });
+                f.AcceptButton = ok;
+                f.CancelButton = ok;
+                f.ShowDialog(this);
+            }
         }
 
         // ---------------- 상태 / 기록 ----------------

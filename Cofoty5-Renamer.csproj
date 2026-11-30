@@ -10,6 +10,11 @@
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Product>Cofoty5 Renamer</Product>
+    <Company>Cofoty5</Company>
+    <Description>Batch file renamer</Description>
+    <Version>1.0.0</Version>
+    <Copyright>Cofoty5</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
