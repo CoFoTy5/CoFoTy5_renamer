@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - cofoty5_renamer.py
+      - Program.cs
+      - Cofoty5-Renamer.csproj
       - .github/workflows/build-exe.yml
 
 jobs:
@@ -12,12 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install pyinstaller
-      - run: pyinstaller --onefile --windowed --name Cofoty5-Renamer cofoty5_renamer.py
+      - run: dotnet build Cofoty5-Renamer.csproj -c Release -o out
       - uses: actions/upload-artifact@v4
         with:
           name: Cofoty5-Renamer
-          path: dist/Cofoty5-Renamer.exe
+          path: out/Cofoty5-Renamer.exe
