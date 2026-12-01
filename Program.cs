@@ -240,7 +240,7 @@ namespace Cofoty5
     // ------------------------------------------------------------------
     class Theme
     {
-        public Color Bg, Panel, Panel2, Line, Text, Muted, Hover, Accent, Accent2, ListBg, HeadBg, Sel, Grid;
+        public Color Bg, Panel, Panel2, Line, Text, Muted, Hover, Accent, Accent2, ListBg, HeadBg, Sel, Grid, Dup;
 
         static Color C(string h) { return ColorTranslator.FromHtml(h); }
 
@@ -248,21 +248,21 @@ namespace Cofoty5
         {
             Bg = C("#eceef2"), Panel = C("#ffffff"), Panel2 = C("#f5f6f8"), Line = C("#d7dae0"), Text = C("#1d2027"),
             Muted = C("#6a7180"), Hover = C("#fff1ea"), Accent = C("#e2682a"), Accent2 = C("#c9561c"),
-            ListBg = C("#ffffff"), HeadBg = C("#f1f2f5"), Sel = C("#fde2d2"), Grid = C("#e8eaee")
+            ListBg = C("#ffffff"), HeadBg = C("#f1f2f5"), Sel = C("#fde2d2"), Grid = C("#e8eaee"), Dup = C("#f6cfcf")
         };
 
         public static readonly Theme Mid = new Theme
         {
             Bg = C("#c4d3d1"), Panel = C("#e3ecea"), Panel2 = C("#d6e2e0"), Line = C("#9fb4b1"), Text = C("#1b2a29"),
             Muted = C("#4f6664"), Hover = C("#f1e4d8"), Accent = C("#d4602a"), Accent2 = C("#b84f1f"),
-            ListBg = C("#e3ecea"), HeadBg = C("#d1deda"), Sel = C("#a9c9c4"), Grid = C("#c9d9d6")
+            ListBg = C("#e3ecea"), HeadBg = C("#d1deda"), Sel = C("#a9c9c4"), Grid = C("#c9d9d6"), Dup = C("#e8b4ac")
         };
 
         public static readonly Theme Dark = new Theme
         {
             Bg = C("#2a2d33"), Panel = C("#33373e"), Panel2 = C("#3c414a"), Line = C("#4d535e"), Text = C("#e8eaee"),
             Muted = C("#a9afbb"), Hover = C("#4b525d"), Accent = C("#d9733f"), Accent2 = C("#bf602f"),
-            ListBg = C("#31353c"), HeadBg = C("#3c414a"), Sel = C("#4f5d70"), Grid = C("#40454e")
+            ListBg = C("#31353c"), HeadBg = C("#3c414a"), Sel = C("#4f5d70"), Grid = C("#40454e"), Dup = C("#6e3b3b")
         };
     }
 
@@ -449,6 +449,47 @@ namespace Cofoty5
     // ------------------------------------------------------------------
     // 메인 창
     // ------------------------------------------------------------------
+    class ConfirmDlg : Form
+    {
+        public static bool Ask(Form owner, Theme t, string title, string msg, string okText)
+        {
+            using (var f = new ConfirmDlg(t, title, msg, okText)) return f.ShowDialog(owner) == DialogResult.OK;
+        }
+
+        ConfirmDlg(Theme t, string title, string msg, string okText)
+        {
+            Text = title;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            BackColor = t.Bg;
+            Font = MainForm.UiFont;
+            int h = TextRenderer.MeasureText(msg, MainForm.UiFont, new Size(292, 2000), TextFormatFlags.WordBreak).Height + 4;
+            var lb = new Label();
+            lb.Text = msg;
+            lb.ForeColor = t.Text;
+            lb.AutoSize = false;
+            lb.SetBounds(14, 14, 292, h);
+            Controls.Add(lb);
+            int y = 14 + h + 14;
+            var ok = new Btn(okText, "pri");
+            ok.SetBounds(146, y, 76, 26);
+            ok.DialogResult = DialogResult.OK;
+            ok.Restyle(t);
+            var cancel = new Btn("취소", "sec");
+            cancel.SetBounds(230, y, 76, 26);
+            cancel.DialogResult = DialogResult.Cancel;
+            cancel.Restyle(t);
+            Controls.Add(ok);
+            Controls.Add(cancel);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            ClientSize = new Size(320, y + 26 + 12);
+        }
+    }
+
     class Row
     {
         public Control C;
@@ -471,7 +512,7 @@ namespace Cofoty5
         public static readonly Font UiBold = new Font("Malgun Gothic", 8f, FontStyle.Bold);
 
         const int SideW = 118, BtnH = 21;
-        const string Version = "1.0.0";
+        const string Version = "1.1.0";
         const string LinkUrl = "https://cft5.pages.dev/";
 
         Theme T = Theme.Light;
@@ -496,6 +537,12 @@ namespace Cofoty5
         int lastCount = 5;
         int[] dragIds;
         List<St> dragBefore;
+        int thumbPx;
+        readonly Dictionary<string, Bitmap> thumbCache = new Dictionary<string, Bitmap>();
+        readonly HashSet<string> thumbLoading = new HashSet<string>();
+        readonly HashSet<Item> dupHi = new HashSet<Item>();
+        ContextMenuStrip sortMenu, thumbMenu;
+        static readonly int[] ThumbSizes = { 0, 32, 48, 72 };
 
         public MainForm()
         {
@@ -718,6 +765,10 @@ namespace Cofoty5
             selAll = One("모두 선택", SelectAllToggle, "sec", 40, null, false);
             reorderBtn = One("직접순서변경", ToggleReorder, "acc", BtnH, null, false);
             Pair("↑ 위", delegate { MoveSel(-1); }, "아래 ↓", delegate { MoveSel(1); }, BtnH, "sec");
+            Btn bSort = null, bThumb = null;
+            bSort = MkBtn("정렬", delegate { sortMenu.Show(bSort, new Point(0, bSort.Height)); }, "sec");
+            bThumb = MkBtn("썸네일", delegate { thumbMenu.Show(bThumb, new Point(0, bThumb.Height)); }, "sec");
+            AddTop(Split(bSort, bThumb), BtnH, 0, 1, null, false);
 
             // ----- 하단 버튼들 -----
             AddBot(NewSep(), 1, 3, 3);
@@ -736,6 +787,8 @@ namespace Cofoty5
             foreach (var r in botRows) bh += r.Before + r.H + r.After;
             bot.Height = bh;
             side.Resize += delegate { LayoutBot(); LayoutSide(); };
+
+            BuildMenus();
 
             // 드래그 앤 드롭 (파일/폴더)
             foreach (Control c in new Control[] { this, side, bot, listHost, lv, lblEmpty, statusBar, status })
@@ -867,9 +920,22 @@ namespace Cofoty5
         {
             Rectangle b = e.Bounds;
             if (e.ColumnIndex == 0) b = new Rectangle(b.X, b.Y, lv.Columns[0].Width, b.Height);
+            Item it = e.ItemIndex >= 0 && e.ItemIndex < items.Count ? items[e.ItemIndex] : null;
             bool sel = e.Item.Selected;
-            using (var br = new SolidBrush(sel ? T.Sel : T.ListBg)) e.Graphics.FillRectangle(br, b);
-            var tr = new Rectangle(b.X + 5, b.Y, Math.Max(0, b.Width - 8), b.Height);
+            Color bg = sel ? T.Sel : (it != null && dupHi.Contains(it) ? T.Dup : T.ListBg);
+            using (var br = new SolidBrush(bg)) e.Graphics.FillRectangle(br, b);
+            int tx = b.X + 5;
+            if (e.ColumnIndex == 0 && thumbPx > 0 && it != null)
+            {
+                var box = new Rectangle(b.X + 4, b.Y + (b.Height - thumbPx) / 2, thumbPx, thumbPx);
+                Bitmap tb = GetThumb(it);
+                if (tb != null)
+                    e.Graphics.DrawImage(tb, box.X + (thumbPx - tb.Width) / 2, box.Y + (thumbPx - tb.Height) / 2, tb.Width, tb.Height);
+                else
+                    using (var pen = new Pen(T.Line)) e.Graphics.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
+                tx = b.X + thumbPx + 9;
+            }
+            var tr = new Rectangle(tx, b.Y, Math.Max(0, b.Right - tx - 3), b.Height);
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, tr, T.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             using (var pen = new Pen(T.Grid))
@@ -883,7 +949,9 @@ namespace Cofoty5
         {
             int w = lv.ClientSize.Width;
             if (w <= 0) return;
-            int c0 = w / 2, c1 = w - c0;
+            int c0 = w / 2;
+            if (thumbPx > 0) c0 = Math.Min(w - 70, w / 2 + thumbPx / 2 + 10);
+            int c1 = w - c0;
             if (lv.Columns[0].Width != c0) lv.Columns[0].Width = c0;
             if (lv.Columns[1].Width != c1) lv.Columns[1].Width = c1;
         }
@@ -945,6 +1013,185 @@ namespace Cofoty5
             }
         }
 
+        // ---------------- 정렬 / 썸네일 ----------------
+        void BuildMenus()
+        {
+            sortMenu = new ContextMenuStrip();
+            string[] labs = { "이름순", "이름 역순", "생성일순", "생성일 역순" };
+            foreach (bool nw in new[] { false, true })
+            {
+                var top = new ToolStripMenuItem(nw ? "New Name 기준" : "Old Name 기준");
+                for (int i = 0; i < 4; i++)
+                {
+                    bool byNew = nw, date = i >= 2, desc = i % 2 == 1;
+                    var mi = new ToolStripMenuItem(labs[i]);
+                    mi.Click += delegate { SortBy(byNew, date, desc); };
+                    top.DropDownItems.Add(mi);
+                }
+                sortMenu.Items.Add(top);
+            }
+
+            thumbMenu = new ContextMenuStrip();
+            string[] tl = { "썸네일 없음", "작게", "보통", "크게" };
+            for (int i = 0; i < 4; i++)
+            {
+                int px = ThumbSizes[i];
+                var mi = new ToolStripMenuItem(tl[i]);
+                mi.Click += delegate { SetThumb(px); };
+                thumbMenu.Items.Add(mi);
+            }
+            thumbMenu.Opening += delegate
+            {
+                for (int i = 0; i < 4; i++) ((ToolStripMenuItem)thumbMenu.Items[i]).Checked = ThumbSizes[i] == thumbPx;
+            };
+        }
+
+        void SortBy(bool byNew, bool byDate, bool desc)
+        {
+            if (items.Count < 2) return;
+            var before = Snap();
+            List<Item> sorted;
+            if (byDate)
+            {
+                var cr = new Dictionary<Item, DateTime>();
+                foreach (var it in items)
+                {
+                    DateTime d;
+                    try { d = File.GetCreationTime(it.Src); } catch { d = DateTime.MinValue; }
+                    cr[it] = d;
+                }
+                sorted = (desc ? items.OrderByDescending(it => cr[it]) : items.OrderBy(it => cr[it])).ToList();
+            }
+            else
+            {
+                int sign = desc ? -1 : 1;
+                sorted = items.OrderBy(it => it, Comparer<Item>.Create(
+                    (x, y) => sign * Ops.NatCmp(byNew ? x.NewName : x.Name, byNew ? y.NewName : y.Name))).ToList();
+            }
+            items.Clear();
+            items.AddRange(sorted);
+            Record(before);
+            Refresh(new List<int>());
+            Status((byNew ? "New Name" : "Old Name") + " 기준 " + (byDate ? "생성일" : "이름") + (desc ? " 역순" : "순") + " 정렬");
+        }
+
+        void SetThumb(int px)
+        {
+            thumbPx = px;
+            ClearThumbCache();
+            var old = lv.SmallImageList;
+            lv.SmallImageList = new ImageList { ImageSize = new Size(1, px > 0 ? px + 4 : 20) };
+            if (old != null) old.Dispose();
+            FitColumns();
+            Refresh(null);
+            Status(px > 0 ? "썸네일 표시 (" + px + "px)" : "썸네일 끔");
+        }
+
+        void ClearThumbCache()
+        {
+            foreach (var b in thumbCache.Values) if (b != null) b.Dispose();
+            thumbCache.Clear();
+            thumbLoading.Clear();
+        }
+
+        static readonly string[] ImgExt = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff" };
+
+        Bitmap GetThumb(Item it)
+        {
+            string path = it.Src;
+            int px = thumbPx;
+            string key = path + "|" + px;
+            Bitmap cached;
+            if (thumbCache.TryGetValue(key, out cached)) return cached;
+            if (thumbLoading.Contains(key)) return null;
+            if (Array.IndexOf(ImgExt, Path.GetExtension(path).ToLowerInvariant()) < 0)
+            {
+                thumbCache[key] = null;
+                return null;
+            }
+            if (thumbCache.Count > 600) ClearThumbCache();
+            thumbLoading.Add(key);
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                Bitmap res = null;
+                try
+                {
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var img = Image.FromStream(fs, false, false))
+                    {
+                        double sc = Math.Min((double)px / img.Width, (double)px / img.Height);
+                        if (sc > 1) sc = 1;
+                        int w = Math.Max(1, (int)(img.Width * sc)), h = Math.Max(1, (int)(img.Height * sc));
+                        res = new Bitmap(w, h);
+                        using (var g = Graphics.FromImage(res))
+                        {
+                            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                            g.DrawImage(img, 0, 0, w, h);
+                        }
+                    }
+                }
+                catch { res = null; }
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        thumbLoading.Remove(key);
+                        if (px == thumbPx) { thumbCache[key] = res; lv.Invalidate(); }
+                        else if (res != null) res.Dispose();
+                    }));
+                }
+                catch { if (res != null) res.Dispose(); }
+            });
+            return null;
+        }
+
+        // ---------------- 중복 이름 ----------------
+        static string Key(string dir, string name) { return (dir ?? "") + "\\" + name; }
+
+        List<List<int>> FindDup()
+        {
+            var map = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < items.Count; i++)
+            {
+                string k = Key(items[i].NewDir, items[i].NewName);
+                List<int> l;
+                if (!map.TryGetValue(k, out l)) { l = new List<int>(); map[k] = l; }
+                l.Add(i);
+            }
+            return map.Values.Where(l => l.Count > 1).ToList();
+        }
+
+        // 같은 이름이 된 파일들 중 (바뀌지 않은 파일 → 목록 위쪽 순) 첫 번째만 이름을 유지하고, 나머지는 '-'를 붙인다.
+        int ResolveDup(List<List<int>> groups)
+        {
+            var used = new HashSet<string>(items.Select(i => Key(i.NewDir, i.NewName)), StringComparer.OrdinalIgnoreCase);
+            var sources = new HashSet<string>(items.Select(i => Key(i.Dir, i.Name)), StringComparer.OrdinalIgnoreCase);
+            int n = 0;
+            foreach (var g in groups)
+            {
+                var order = g.OrderBy(i => items[i].Changed ? 1 : 0).ThenBy(i => i).ToList();
+                for (int j = 1; j < order.Count; j++)
+                {
+                    var it = items[order[j]];
+                    string stem, ext;
+                    Ops.Split(it.NewName, out stem, out ext);
+                    int k = 1;
+                    string cand;
+                    while (true)
+                    {
+                        cand = stem + new string('-', k) + ext;
+                        string key = Key(it.NewDir, cand);
+                        if (!used.Contains(key) && (!File.Exists(key) || sources.Contains(key))) break;
+                        k++;
+                    }
+                    used.Add(Key(it.NewDir, cand));
+                    it.NewName = cand;
+                    n++;
+                }
+            }
+            return n;
+        }
+
         // ---------------- 상태 / 기록 ----------------
         void Status(string s) { status.Text = s; }
 
@@ -961,6 +1208,7 @@ namespace Cofoty5
         void Record(List<St> before)
         {
             if (SameState(before, Snap())) return;
+            dupHi.Clear();
             undo.Add(before);
             if (undo.Count > 100) undo.RemoveAt(0);
             redo.Clear();
@@ -968,6 +1216,7 @@ namespace Cofoty5
 
         void Restore(List<St> state)
         {
+            dupHi.Clear();
             items.Clear();
             foreach (var s in state)
             {
@@ -1207,6 +1456,29 @@ namespace Cofoty5
         void RealRename()
         {
             if (items.Count == 0) return;
+            bool confirmed = false;
+            var dups = FindDup();
+            if (dups.Count > 0)
+            {
+                int files = dups.Sum(g => g.Count);
+                string msg = "변경 후 같은 이름이 되는 파일이 있습니다. (" + dups.Count + "개 이름, 파일 " + files + "개)"
+                    + Environment.NewLine + Environment.NewLine
+                    + "진행하면 목록에서 위쪽 파일이 이름을 유지하고, 나머지는 이름 뒤(확장자 앞)에 - 가 하나씩 더 붙습니다."
+                    + Environment.NewLine + "예) 1, 1, 1  →  1, 1-, 1--";
+                if (!ConfirmDlg.Ask(this, T, "중복되는 이름", msg, "진행"))
+                {
+                    foreach (var g in dups) foreach (int i in g) dupHi.Add(items[i]);
+                    lv.Invalidate();
+                    lv.EnsureVisible(dups.SelectMany(g => g).Min());
+                    Status("중복되는 이름이 " + files + "개 표시되었습니다.");
+                    return;
+                }
+                var before = Snap();
+                ResolveDup(dups);
+                Record(before);
+                Refresh(null);
+                confirmed = true;
+            }
             var problems = Renamer.Check(items);
             if (problems.Count > 0)
             {
@@ -1216,7 +1488,7 @@ namespace Cofoty5
             }
             int cnt = items.Count(it => it.Changed);
             if (cnt == 0) { Status("바뀐 이름이 없습니다."); return; }
-            if (MessageBox.Show(this, cnt + "개 파일의 이름을 실제로 변경합니다.\n계속할까요?", "실제 파일 변경",
+            if (!confirmed && MessageBox.Show(this, cnt + "개 파일의 이름을 실제로 변경합니다.\n계속할까요?", "실제 파일 변경",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             int n;
             string err = Renamer.Apply(items, out n);
@@ -1228,6 +1500,7 @@ namespace Cofoty5
             }
             undo.Clear();
             redo.Clear();
+            ClearThumbCache();
             if (chkAuto.Checked) items.Clear();
             Refresh(null);
             Status(n + "개 파일 이름을 변경했습니다.");
