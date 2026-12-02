@@ -449,6 +449,42 @@ namespace Cofoty5
     // ------------------------------------------------------------------
     // 메인 창
     // ------------------------------------------------------------------
+    static class Cfg
+    {
+        static string FilePath
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cofoty5", "Renamer", "settings.ini");
+            }
+        }
+
+        public static Dictionary<string, string> Load()
+        {
+            var d = new Dictionary<string, string>();
+            try
+            {
+                foreach (var line in File.ReadAllLines(FilePath))
+                {
+                    int i = line.IndexOf('=');
+                    if (i > 0) d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                }
+            }
+            catch { }
+            return d;
+        }
+
+        public static void Save(Dictionary<string, string> d)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllLines(FilePath, d.Select(kv => kv.Key + "=" + kv.Value).ToArray());
+            }
+            catch { }
+        }
+    }
+
     class ConfirmDlg : Form
     {
         public static bool Ask(Form owner, Theme t, string title, string msg, string okText)
@@ -512,7 +548,7 @@ namespace Cofoty5
         public static readonly Font UiBold = new Font("Malgun Gothic", 8f, FontStyle.Bold);
 
         const int SideW = 118, BtnH = 21;
-        const string Version = "1.1.0";
+        const string Version = "1.2.0";
         const string LinkUrl = "https://cft5.pages.dev/";
 
         Theme T = Theme.Light;
@@ -533,7 +569,7 @@ namespace Cofoty5
         readonly List<Row> botRows = new List<Row>();
         readonly List<Grp> groups = new List<Grp>();
 
-        bool allMode, reorderOn, inRefresh;
+        bool allMode, reorderOn, inRefresh, rememberWin = true;
         int lastCount = 5;
         int[] dragIds;
         List<St> dragBefore;
@@ -542,7 +578,7 @@ namespace Cofoty5
         readonly HashSet<string> thumbLoading = new HashSet<string>();
         readonly HashSet<Item> dupHi = new HashSet<Item>();
         ContextMenuStrip sortMenu, thumbMenu;
-        static readonly int[] ThumbSizes = { 0, 32, 48, 72 };
+        static readonly int[] ThumbSizes = { 0, 72, 144, 288 };
 
         public MainForm()
         {
@@ -553,10 +589,22 @@ namespace Cofoty5
             KeyPreview = true;
             StartPosition = FormStartPosition.CenterScreen;
             BuildUi();
-            ApplyTheme(Theme.Light);
+            var cfg = Cfg.Load();
+            string cv;
+            cfg.TryGetValue("theme", out cv);
+            ApplyTheme(cv == "1" ? Theme.Mid : cv == "2" ? Theme.Dark : Theme.Light);
+            rememberWin = !cfg.TryGetValue("remember", out cv) || cv != "0";
+            if (cfg.TryGetValue("auto", out cv)) chkAuto.Checked = cv != "0";
+            int cnt0;
+            if (cfg.TryGetValue("count", out cv) && int.TryParse(cv, out cnt0) && cnt0 > 0) lastCount = cnt0;
+            int th0;
+            if (cfg.TryGetValue("thumb", out cv) && int.TryParse(cv, out th0) && Array.IndexOf(ThumbSizes, th0) > 0) SetThumb(th0);
+            Status("파일을 끌어다 놓으세요.");
 
             int topAll = TopHeight(new bool[groups.Count]);
             ClientSize = new Size(360, topAll + bot.Height + statusBar.Height);
+            if (rememberWin) RestoreWindow(cfg);
+            FormClosing += delegate { SaveSettings(); };
             Load += delegate
             {
                 var all = new bool[groups.Count];
@@ -779,10 +827,7 @@ namespace Cofoty5
             chkAuto.AutoSize = false;
             chkAuto.Font = UiFont;
             AddBot(chkAuto, 20, 0, 0);
-            AddBot(MkBtn("목록비우기", ClearList, "sec"), BtnH, 0, 1);
-            AddBot(Split(MkBtn("☀", delegate { ApplyTheme(Theme.Light); }, "sec"),
-                         MkBtn("◐", delegate { ApplyTheme(Theme.Mid); }, "sec"),
-                         MkBtn("☾", delegate { ApplyTheme(Theme.Dark); }, "sec")), BtnH, 3, 3);
+            AddBot(MkBtn("목록비우기", ClearList, "sec"), BtnH, 0, 3);
             int bh = 0;
             foreach (var r in botRows) bh += r.Before + r.H + r.After;
             bot.Height = bh;
@@ -927,13 +972,18 @@ namespace Cofoty5
             int tx = b.X + 5;
             if (e.ColumnIndex == 0 && thumbPx > 0 && it != null)
             {
-                var box = new Rectangle(b.X + 4, b.Y + (b.Height - thumbPx) / 2, thumbPx, thumbPx);
+                int side = Math.Max(16, Math.Min(thumbPx, b.Width - 12));
+                var box = new Rectangle(b.X + 4, b.Y + (b.Height - side) / 2, side, side);
                 Bitmap tb = GetThumb(it);
                 if (tb != null)
-                    e.Graphics.DrawImage(tb, box.X + (thumbPx - tb.Width) / 2, box.Y + (thumbPx - tb.Height) / 2, tb.Width, tb.Height);
+                {
+                    float k = (float)side / thumbPx;
+                    int dw = Math.Max(1, (int)(tb.Width * k)), dh = Math.Max(1, (int)(tb.Height * k));
+                    e.Graphics.DrawImage(tb, box.X + (side - dw) / 2, box.Y + (side - dh) / 2, dw, dh);
+                }
                 else
                     using (var pen = new Pen(T.Line)) e.Graphics.DrawRectangle(pen, box.X, box.Y, box.Width - 1, box.Height - 1);
-                tx = b.X + thumbPx + 9;
+                tx = b.X + side + 9;
             }
             var tr = new Rectangle(tx, b.Y, Math.Max(0, b.Right - tx - 3), b.Height);
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, tr, T.Text,
@@ -964,51 +1014,114 @@ namespace Cofoty5
                                           Math.Max(0, (lv.ClientSize.Height - lblEmpty.Height) / 2));
         }
 
+        void RestoreWindow(Dictionary<string, string> cfg)
+        {
+            string v;
+            if (cfg.TryGetValue("fold", out v))
+                foreach (var t in v.Split(','))
+                {
+                    int gi;
+                    if (int.TryParse(t, out gi) && gi >= 0 && gi < groups.Count && groups[gi].Foldable) groups[gi].Manual = true;
+                }
+            if (!cfg.TryGetValue("win", out v)) return;
+            var p = v.Split(',');
+            int x, y, w, h;
+            if (p.Length < 4 || !int.TryParse(p[0], out x) || !int.TryParse(p[1], out y)
+                || !int.TryParse(p[2], out w) || !int.TryParse(p[3], out h)) return;
+            if (w < 200 || h < 200) return;
+            var probe = new Rectangle(x, y, Math.Min(w, 120), Math.Min(h, 40));
+            if (!Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(probe))) return;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(x, y, w, h);
+            if (p.Length > 4 && p[4] == "1") WindowState = FormWindowState.Maximized;
+        }
+
+        void SaveSettings()
+        {
+            var d = new Dictionary<string, string>();
+            d["theme"] = T == Theme.Light ? "0" : T == Theme.Mid ? "1" : "2";
+            d["remember"] = rememberWin ? "1" : "0";
+            d["auto"] = chkAuto.Checked ? "1" : "0";
+            d["thumb"] = thumbPx.ToString();
+            d["count"] = lastCount.ToString();
+            if (rememberWin)
+            {
+                var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                d["win"] = r.X + "," + r.Y + "," + r.Width + "," + r.Height + "," + (WindowState == FormWindowState.Maximized ? "1" : "0");
+                d["fold"] = string.Join(",", groups.Where(g => g.Manual).Select(g => g.Index.ToString()).ToArray());
+            }
+            Cfg.Save(d);
+        }
+
         void ShowAbout()
         {
             using (var f = new Form())
             {
-                f.Text = "정보";
+                f.Text = "정보 / 설정";
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.MaximizeBox = false;
                 f.MinimizeBox = false;
                 f.ShowInTaskbar = false;
-                f.BackColor = T.Bg;
                 f.Font = UiFont;
-                f.ClientSize = new Size(280, 176);
+                f.ClientSize = new Size(280, 190);
 
                 var title = new Label();
                 title.Text = "Cofoty5 Renamer";
                 title.Font = new Font("Malgun Gothic", 11f, FontStyle.Bold);
-                title.ForeColor = T.Text;
                 title.SetBounds(14, 12, 252, 24);
                 var ver = new Label();
                 ver.Text = "버전 " + Version;
-                ver.ForeColor = T.Muted;
                 ver.SetBounds(14, 38, 252, 16);
-                var desc = new Label();
-                desc.Text = "파일 이름을 한꺼번에 바꾸는 작은 도구입니다." + Environment.NewLine
-                          + "파일이나 폴더를 끌어다 놓고, 버튼으로 새 이름을 만든 뒤 '실제 파일 변경'을 누르세요.";
-                desc.ForeColor = T.Text;
-                desc.SetBounds(14, 62, 252, 52);
-                var lnk = new Label();
-                lnk.Text = "완성형5번유형 ↗";
-                lnk.Font = new Font("Malgun Gothic", 8f, FontStyle.Underline);
-                lnk.ForeColor = T.Accent;
-                lnk.Cursor = Cursors.Hand;
-                lnk.SetBounds(14, 126, 150, 16);
-                lnk.Click += delegate
+                var by = new Label();
+                by.Text = "제작: 완성형5번유형 ↗";
+                by.Font = new Font("Malgun Gothic", 8f, FontStyle.Underline);
+                by.Cursor = Cursors.Hand;
+                by.SetBounds(14, 56, 180, 16);
+                by.Click += delegate
                 {
                     try { Process.Start(LinkUrl); } catch { }
                 };
+
                 var ok = new Btn("확인", "pri");
-                ok.SetBounds(200, 142, 66, 24);
+                ok.SetBounds(200, 156, 66, 24);
                 ok.DialogResult = DialogResult.OK;
-                ok.Restyle(T);
-                f.Controls.AddRange(new Control[] { title, ver, desc, lnk, ok });
+
+                var chk = new CheckBox();
+                chk.Text = "창 크기·위치·접은 메뉴 기억";
+                chk.AutoSize = false;
+                chk.Checked = rememberWin;
+                chk.SetBounds(14, 122, 252, 20);
+                chk.CheckedChanged += delegate { rememberWin = chk.Checked; SaveSettings(); };
+
+                Action recolor = null;
+                var themes = new[] { Theme.Light, Theme.Mid, Theme.Dark };
+                var names = new[] { "밝게", "중간", "어둡게" };
+                var tbs = new List<Btn>();
+                for (int i = 0; i < 3; i++)
+                {
+                    var th = themes[i];
+                    var bt = new Btn(names[i], "sec");
+                    bt.SetBounds(14 + i * 86, 86, 80, 26);
+                    bt.Click += delegate { ApplyTheme(th); SaveSettings(); recolor(); };
+                    tbs.Add(bt);
+                    f.Controls.Add(bt);
+                }
+                recolor = delegate
+                {
+                    f.BackColor = T.Bg;
+                    title.ForeColor = T.Text;
+                    ver.ForeColor = T.Muted;
+                    by.ForeColor = T.Accent;
+                    chk.BackColor = T.Bg;
+                    chk.ForeColor = T.Text;
+                    for (int j = 0; j < tbs.Count; j++) { tbs[j].On = themes[j] == T; tbs[j].Restyle(T); }
+                    ok.Restyle(T);
+                };
+                f.Controls.AddRange(new Control[] { title, ver, by, chk, ok });
                 f.AcceptButton = ok;
                 f.CancelButton = ok;
+                recolor();
                 f.ShowDialog(this);
             }
         }
@@ -1109,7 +1222,7 @@ namespace Cofoty5
                 thumbCache[key] = null;
                 return null;
             }
-            if (thumbCache.Count > 600) ClearThumbCache();
+            if (thumbCache.Count > Math.Max(20, Math.Min(600, 16000000 / (px * px)))) ClearThumbCache();
             thumbLoading.Add(key);
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
