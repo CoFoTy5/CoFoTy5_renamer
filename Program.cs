@@ -578,7 +578,7 @@ namespace Cofoty5
         readonly HashSet<string> thumbLoading = new HashSet<string>();
         readonly HashSet<Item> dupHi = new HashSet<Item>();
         ContextMenuStrip sortMenu, thumbMenu;
-        static readonly int[] ThumbSizes = { 0, 72, 144, 288 };
+        static readonly int[] ThumbSizes = { 0, 72, 144, 252 };
 
         public MainForm()
         {
@@ -1193,7 +1193,7 @@ namespace Cofoty5
             thumbPx = px;
             ClearThumbCache();
             var old = lv.SmallImageList;
-            lv.SmallImageList = new ImageList { ImageSize = new Size(1, px > 0 ? px + 4 : 20) };
+            lv.SmallImageList = new ImageList { ImageSize = new Size(1, px > 0 ? Math.Min(256, px + 4) : 20) };
             if (old != null) old.Dispose();
             FitColumns();
             Refresh(null);
